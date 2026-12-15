@@ -126,6 +126,9 @@ RFD_WAIT_TIME = _env_int("PEERING_RFD_WAIT_TIME", 60*60) # per prefix
 RFD_WAIT_TIME_PER_AS = _env_int("PEERING_RFD_WAIT_TIME_PER_AS", 45*60) # per AS
 # [onnet] limits and knobs of the on-Internet round (all overridable from the live config)
 ROUTE_CONVERGENCE_TIME = _env_int("PEERING_ROUTE_CONVERGENCE_TIME", 30)   # sleep after the announces of one prefix
+LARGE_COMMUNITIES_ALLOWED = os.environ.get("PEERING_LARGE_COMMUNITIES_ALLOWED", "0") == "1"
+# how `peers at a site` become communities: 'auto' = shortest exact encoding (sparse_advertisements_code/onnet/communities.py), '2024' = the builder below as the 2024 runs used it
+COMMUNITY_ENCODING = os.environ.get("PEERING_COMMUNITY_ENCODING", "2024")
 MAX_COMMUNITIES = _env_int("PEERING_MAX_COMMUNITIES", 20)   # `peering prefix` usage: above 20 ALL communities are filtered
 PEERING_CMD_TIMEOUT = _env_int("PEERING_CMD_TIMEOUT", 120)  # seconds for one client command
 PINGER_RATE_PPS = _env_int("PEERING_PINGER_RATE_PPS", 1000)

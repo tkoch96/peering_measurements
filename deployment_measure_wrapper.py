@@ -494,6 +494,17 @@ class Deployment_Measure_Wrapper():
 	def get_communtiy_str_vultr_adv_to_peers(self, pop, peers):
 		### Want to advertise to these peers and only these peers at this pop
 		### ideally would include all ixp-specific rules
+		if COMMUNITY_ENCODING != '2024':
+			# [onnet] shortest encoding that reaches exactly these peers within the testbed's limits
+			from onnet import communities as _cm
+			if getattr(self, '_community_realiser', None) is None:
+				self._community_realiser = _cm.Realiser(os.path.join(DATA_DIR, 'vultr_peers_inferred.csv'), MAX_COMMUNITIES,
+					LARGE_COMMUNITIES_ALLOWED, COMMUNITY_ENCODING)
+			cs = self._community_realiser.site(pop).community_str([str(p) for p in peers])
+			if cs is None:
+				raise PeeringPolicyError("no community encoding reaches exactly these {} peers at {} within {} communities{}".format(
+					len(peers), pop, MAX_COMMUNITIES, "" if LARGE_COMMUNITIES_ALLOWED else " (large communities not allowed)"))
+			return cs
 		community_str = ""
 		peers_filtered = list([peer for peer in peers if int(peer) <= 65000])
 		if len(peers_filtered) != len(peers):
