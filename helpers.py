@@ -6,6 +6,8 @@ from peering_measurements.config import *
 
 
 
+MIN_LATENCY = 1 # ms
+MAX_LATENCY = 300 # ms
 
 ### This file contains helper functions. I use these helper functions in all my projects
 ### so some of them might be irrelevant.
@@ -166,6 +168,7 @@ def single_process_parse(args, **kwargs):
 			results['meas_by_popp'][popp].append(ip)
 		except KeyError:
 			results['meas_by_popp'][popp] = [ip]
+		# if np.random.random() > .999999:break
 	print("Done parsing results in worker : {}".format(worker_n))
 
 	meas_by_ip_fn = os.path.join(TMP_DIR, 'meas_by_ip-{}.csv'.format(worker_n))
@@ -184,6 +187,14 @@ def single_process_parse(args, **kwargs):
 	del results
 
 	return True
+
+def parse_lat(lat_str):
+	lat = float(lat_str) * 1000
+	if lat < MIN_LATENCY:
+		lat = MIN_LATENCY
+	elif lat > MAX_LATENCY:
+		lat = MAX_LATENCY
+	return lat
 
 def parse_ingress_latencies_mp(fn, **kwargs):
 	import multiprocessing
