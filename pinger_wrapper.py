@@ -337,9 +337,12 @@ class Pinger_Wrapper:
 		for src in meas_ret:
 			for dst in meas_ret[src]:
 				for meas in meas_ret[src][dst]:
-					if meas['t_start'] is not None and meas['t_end'] is not None \
-					 and meas['t_end'] - meas['t_start'] > 0:
-						meas['rtt'] = meas['t_end'] - meas['t_start']
+					if meas['t_start'] is not None and meas['t_end'] is not None:
+						_d = meas['t_end'] - meas['t_start']
+						if _d < -43200:
+							_d += 86400     # [onnet] tcpdump prints the time of day only: a probe sent before midnight, answered after
+						if _d > 0:
+							meas['rtt'] = _d
 					if meas.get('endpop') is not None:
 						all_seen_pops[meas['endpop']] = None
 		not_seen_pops = get_difference(self.pops,all_seen_pops)
