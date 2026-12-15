@@ -1,5 +1,3 @@
-import sys
-sys.path.append("../")
 import os, re, socket, csv, time, json, numpy as np, pickle, geopy.distance, copy, glob, tqdm
 from peering_measurements.config import *
 from peering_measurements.helpers import *
@@ -10,7 +8,9 @@ from peering_measurements.deployment_measure_wrapper import Deployment_Measure_W
 from peering_measurements.pinger_wrapper import Pinger_Wrapper
 
 from peering_measurements.delete_table_rules import delete_table_rules
-delete_table_rules()
+# [onnet] was called here, at import: `sudo ip ...` ran whenever the module was imported. Now once per
+# process, when the first Advertisement_Experiments object is built.
+_TABLE_RULES_CLEANED = [False]
 
 np.random.seed(31415)
 
@@ -18,6 +18,9 @@ np.random.seed(31415)
 class Advertisement_Experiments(Deployment_Measure_Wrapper):
 	def __init__(self, system, mode, **kwargs):
 		self.system = system
+		if not _TABLE_RULES_CLEANED[0] and not kwargs.get('skip_table_cleanup', False):
+			_TABLE_RULES_CLEANED[0] = True
+			delete_table_rules()
 
 		### modes for which we don't need to load all the data
 		qinit_modes	= ['test_new_comms']

@@ -4,8 +4,7 @@ from subprocess import call, check_output
 from peering_measurements.helpers import *
 from peering_measurements.config import *
 
-# PINGER = "sudo /home/tom/pinger/target/release/pinger"
-PINGER = "sudo /home/ubuntu/pinger/target/release/pinger"
+PINGER = "sudo {}".format(PINGER_BIN)   # [onnet] path from config (PEERING_PINGER_BIN), was hardcoded
 
 LOW_MEM = True
 
@@ -77,7 +76,7 @@ class Pinger_Wrapper:
 	def __init__(self, pops, pop_to_intf):
 		self.pops = pops
 		self.n_rounds = 3
-		self.rate_limit = 1000 ## pps
+		self.rate_limit = PINGER_RATE_PPS ## pps
 		self.custom_table_start = 201
 		self.src_to_table = {}
 		self.bird_table = 20000
@@ -114,6 +113,7 @@ class Pinger_Wrapper:
 			self.src_to_table[src] = self.custom_table_start + i
 			self.setup_iptable(src, tap)
 			i += 1
+		os.makedirs(TMP_DIR, exist_ok=True)
 		target_fn = os.path.join(TMP_DIR, 'tmp_targ_fn.txt')
 		pseudo_timeout = 2
 		OUR_PING_ID = 31415
@@ -156,23 +156,16 @@ class Pinger_Wrapper:
 						break
 				# Wait for tcpdump to finish writing
 				time.sleep(5)
-		except:
-			import traceback
-			traceback.print_exc()
-			## kill tcpdump
-			call("sudo killall tcpdump", shell=True)
-			## get rid of any iptable rules that survived
-			for src, tap in zip(srcs,taps):
-				self.remove_iptable(src, tap)
-			call("rm {}".format(target_fn), shell=True)
-			exit(0)
+		# [onnet] was `except: ...cleanup...; exit(0)`: a pinger failure ended the whole process with
+		# status 0 and the prefixes of the round still announced. The cleanup is in `finally`; the
+		# exception now propagates to the round, which withdraws.
 		finally:
 			## kill tcpdump
 			call("sudo killall tcpdump", shell=True)
 			## get rid of any iptable rules that survived
 			for src, tap in zip(srcs,taps):
 				self.remove_iptable(src, tap)
-			call("rm {}*".format(target_fn), shell=True)
+			call("rm -f {}*".format(target_fn), shell=True)
 
 
 		meas_ret = {src: {} for src in srcs}

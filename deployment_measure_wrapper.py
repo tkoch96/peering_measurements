@@ -1,4 +1,4 @@
-import os, re, socket, csv, time, json, numpy as np, pickle, geopy.distance, copy, glob, tqdm
+import os, re, sys, socket, csv, time, json, numpy as np, pickle, geopy.distance, copy, glob, tqdm
 from peering_measurements.config import *
 from peering_measurements.helpers import *
 from subprocess import call, check_output
@@ -9,7 +9,57 @@ from peering_measurements.pinger_wrapper import Pinger_Wrapper
 asn_to_clients_fn = os.path.join(CACHE_DIR, 'asn_to_probable_clients.csv')
 
 
-PEERING_CMD = os.path.join(BASE_DIRECTORY, "client", "peering")
+PEERING_CMD = os.path.join(PEERING_CLIENT_DIR, "peering")
+
+
+def parse_openvpn_status(text):
+	"""`peering openvpn status` -> {mux: (tap device, True if the tunnel is up)}. A line is
+	`<mux> <dev> <state ...>` where state is `down` or `up <ip> ...` (client scripts/peering-openvpn)."""
+	out = {}
+	for row in text.split('\n'):
+		f = row.strip().split()
+		if len(f) < 2 or not re.fullmatch(r"tap\d+", f[1]):
+			continue
+		out[f[0]] = (f[1], len(f) >= 3 and f[2] == 'up')
+	return out
+
+
+def parse_bgp_adv(text):
+	"""`peering bgp adv <mux>` (BIRD `show route export <mux> all`) -> [prefix, ...] being exported."""
+	return re.findall(r"^\s*(\d+\.\d+\.\d+\.\d+/\d+)\s", text, flags=re.M)
+
+
+def validate_community_args(community_str, max_communities=None):
+	"""The checks scripts/peering-prefix applies, applied BEFORE the client is called, plus the
+	community-count limit. Raises PeeringPolicyError. Returns the number of -c communities."""
+	toks = community_str.split()
+	if len(toks) % 2 != 0:
+		raise PeeringPolicyError("malformed community arguments: {!r}".format(community_str[:200]))
+	n_c = 0
+	for opt, val in zip(toks[0::2], toks[1::2]):
+		if opt == '-c':
+			m = re.fullmatch(r"(\d+),(\d+)", val)
+			if not m or int(m.group(1)) > 65535 or int(m.group(2)) > 65535:
+				raise PeeringPolicyError("-c {} is not a pair of 16-bit numbers (the client rejects it)".format(val))
+			n_c += 1
+		elif opt == '-l':
+			if not re.fullmatch(r"\d{1,9},\d{1,9},\d{1,9}", val):
+				raise PeeringPolicyError("-l {} is not a large community (the client rejects it)".format(val))
+		else:
+			raise PeeringPolicyError("unexpected option {} in community arguments".format(opt))
+	limit = MAX_COMMUNITIES if max_communities is None else max_communities
+	if n_c > limit:
+		raise PeeringPolicyError("{} communities on one announcement, limit {} (PEERING_MAX_COMMUNITIES; above the "
+			"testbed's limit ALL communities are filtered and the prefix goes to every peer)".format(n_c, limit))
+	return n_c
+
+
+def no_export_to(asn):
+	"""Vultr 'do not announce to AS x': 64600:x, or the large community 20473:6000:x when x does
+	not fit in 16 bits (the form this file already used for 32-bit peers)."""
+	if int(asn) <= 65535:
+		return "-c 64600,{} ".format(asn)
+	return "-l 20473,6000,{} ".format(asn)
 
 class Deployment_Measure_Wrapper():
 	def __init__(self, **kwargs):
@@ -25,21 +75,26 @@ class Deployment_Measure_Wrapper():
 			self.pops = ['amsterdam01']
 		elif self.system == "vultr":
 			self.pops = []
-			for row in all_muxes_str:
-				if row.strip() == '': continue
-				if 'vtr' not in row: continue
-				self.pops.append(row.split(' ')[0])
+			# [onnet] a mux whose tunnel is down is NOT a site (was: every vtr* line, up or down)
+			mux_status = parse_openvpn_status("\n".join(all_muxes_str))
+			self.down_pops = sorted(m for m, (dev, up) in mux_status.items() if 'vtr' in m and not up)
+			for mux, (dev, up) in mux_status.items():
+				if 'vtr' not in mux or not up: continue
+				if USE_MUXES is not None and mux not in USE_MUXES: continue
+				self.pops.append(mux)
+			if len(self.down_pops) > 0:
+				print("NOTE -- tunnels down, not used as sites: {}".format(self.down_pops))
 		self.pops = sorted(self.pops)
 		self.pop_to_intf = {}
 
 		for pop in self.pops:
-			this_mux_str = [mux_str for mux_str in all_muxes_str if pop in mux_str]
-			assert len(this_mux_str) == 1
-			this_mux_str = this_mux_str[0]
-			self.pop_to_intf[pop] = "tap" + re.search("tap(\d+)", this_mux_str).group(1)
+			self.pop_to_intf[pop] = mux_status[pop][0] if self.system == "vultr" else \
+				"tap" + re.search("tap(\d+)", [m for m in all_muxes_str if pop in m][0]).group(1)
+		for _d in (CACHE_DIR, TMP_DIR):
+			os.makedirs(_d, exist_ok=True)
 
 		### prefixes we can conduct experiments with
-		self.available_prefixes = ["184.164.238.0/24","184.164.239.0/24","184.164.240.0/24", 
+		self.available_prefixes = list(AVAILABLE_PREFIXES) if AVAILABLE_PREFIXES is not None else ["184.164.238.0/24","184.164.239.0/24","184.164.240.0/24", 
 			"184.164.241.0/24","184.164.242.0/24","184.164.243.0/24", "184.164.246.0/24",
 			"184.164.247.0/24", "184.164.234.0/24", "184.164.235.0/24"]
 
@@ -292,7 +347,7 @@ class Deployment_Measure_Wrapper():
 
 	def check_rfd(self, cmd, **kwargs):
 		### Check to make sure it hasn't been too soon since we last mucked with a prefix
-		if "client/peering" not in cmd:
+		if PEERING_CMD not in cmd:
 			## Unrelated command
 			return
 		if CAREFUL: # doesnt matter since we're not actually executing commands
@@ -321,7 +376,7 @@ class Deployment_Measure_Wrapper():
 
 	def track_rfd(self, cmd, **kwargs):
 		### We executed cmd which involved a prefix
-		if "client/peering" not in cmd:
+		if PEERING_CMD not in cmd:
 			## Unrelated command
 			return
 		announce = "announce" in cmd
@@ -351,15 +406,37 @@ class Deployment_Measure_Wrapper():
 		print(cmd)
 		self.check_rfd(cmd, **kwargs)
 		if not careful:
-			call(cmd, shell=True)
+			# [onnet] was call(cmd, shell=True) with the exit status ignored: a rejected announce was
+			# silent, the damping tracker was stamped and the round measured an unannounced prefix.
+			try:
+				rc = subprocess.run(cmd, shell=True, timeout=PEERING_CMD_TIMEOUT).returncode
+			except subprocess.TimeoutExpired:
+				raise PeeringCommandError("timed out after {} s: {}".format(PEERING_CMD_TIMEOUT, cmd[:300]))
+			if rc != 0:
+				if PEERING_CMD in cmd:
+					raise PeeringCommandError("exit status {}: {}".format(rc, cmd[:300]))
+				print("WARNING -- exit status {} from: {}".format(rc, cmd[:300]))
 			self.track_rfd(cmd, **kwargs)
 
 	def _check_output(self, cmd, careful=False, **kwargs):
 		print(cmd)
 		self.check_rfd(cmd, **kwargs)
 		if not careful:
-			return check_output(cmd,shell=True)
-			self.track_rfd(cmd, **kwargs)
+			try:
+				return subprocess.run(cmd, shell=True, timeout=PEERING_CMD_TIMEOUT, check=True, stdout=subprocess.PIPE).stdout
+			except subprocess.TimeoutExpired:
+				raise PeeringCommandError("timed out after {} s: {}".format(PEERING_CMD_TIMEOUT, cmd[:300]))
+			except subprocess.CalledProcessError as e:
+				raise PeeringCommandError("exit status {}: {}".format(e.returncode, cmd[:300]))
+
+	def announced_prefixes(self, pops=None):
+		"""{prefix: [pop, ...]} of OUR prefixes the client reports as exported (peering bgp adv)."""
+		out = {}
+		for pop in (self.pops if pops is None else pops):
+			txt = self._check_output("sudo {} bgp adv {}".format(PEERING_CMD, pop)).decode()
+			for pref in parse_bgp_adv(txt):
+				out.setdefault(pref, []).append(pop)
+		return out
 
 	def get_communtiy_str_vultr_adv_to_peers(self, pop, peers):
 		### Want to advertise to these peers and only these peers at this pop
@@ -388,7 +465,7 @@ class Deployment_Measure_Wrapper():
 		providers_include = get_intersection(peers_filtered, this_pop_providers)
 		providers_exclude = get_difference(this_pop_providers, peers_filtered)
 		for provider_exclude in providers_exclude: # exclude this provider
-			community_str += "-c 64600,{} ".format(provider_exclude)
+			community_str += no_export_to(provider_exclude)
 
 		exclude_onward = exclude_onward.union(set(providers_include))
 
@@ -406,7 +483,7 @@ class Deployment_Measure_Wrapper():
 		private_peers_exclude = get_difference(this_pop_private_peers, peers_filtered)
 
 		for private_peer_exclude in private_peers_exclude:
-			community_str += "-c 64600,{} ".format(private_peer_exclude)
+			community_str += no_export_to(private_peer_exclude)
 
 		exclude_onward = exclude_onward.union(set(private_peers_include))
 
@@ -425,12 +502,12 @@ class Deployment_Measure_Wrapper():
 			ixps_blocked = {}
 			for ixp in unused_ixps:
 				## dont advertise to these IXPs
-				community_str += '-c 64600,{} '.format(ixp)
+				community_str += no_export_to(ixp)
 				ixps_blocked[ixp] = None
 			for ixp in ixps_used:
 				if ixp in self.no_community_ixps:
 					## We can't limit advertisements because we don't know how to, so block all advertisements to this IXP
-					community_str += '-c 64600,{} '.format(ixp)
+					community_str += no_export_to(ixp)
 					ixps_blocked[ixp] = None
 			peers_by_ixp = {}
 			for peer in routeserver_peers:
@@ -449,7 +526,7 @@ class Deployment_Measure_Wrapper():
 			ixps_left_to_block = get_difference(ixps_used, peers_by_ixp)
 			ixps_left_to_block = get_difference(ixps_left_to_block, ixps_blocked)
 			for ixp in ixps_left_to_block:
-				community_str += "-c 64600,{} ".format(ixp)
+				community_str += no_export_to(ixp)
 
 		return community_str	
 
@@ -497,7 +574,7 @@ class Deployment_Measure_Wrapper():
 				community_str += '-c {},{} '.format(ixp,peer) # override no export to a specific peer
 		elif ixp in self.community_ixps_type_2:
 			## 65000:0, 64960:Peer
-			community_str += "-c 65600,0 "
+			community_str += "-c 65000,0 "   # [onnet] was 65600,0: not a 16-bit community, the client rejects it; the comment above says 65000:0
 			for peer in peers:
 				community_str += "-c 64960,{} ".format(peer)
 		elif ixp in self.community_ixps_type_3:
@@ -528,7 +605,7 @@ class Deployment_Measure_Wrapper():
 		elif self.system == 'vultr':
 			#https://github.com/vultr/vultr-docs/tree/main/faq/as20473-bgp-customer-guide#readme
 			community_str = self.get_communtiy_str_vultr_adv_to_peers(pop, peers)
-			n_communities = community_str.count('-c')
+			n_communities = validate_community_args(community_str)   # [onnet] refuse what the client would reject
 			self.max_n_communities = np.maximum(n_communities, self.max_n_communities)
 			self._call("sudo {} prefix announce -m {} {} {}".format(
 				PEERING_CMD, pop, community_str, pref), careful=CAREFUL, **kwargs)
@@ -547,7 +624,7 @@ class Deployment_Measure_Wrapper():
 			self.advertise_to_peers(pop, peers, pref, override_rfd=(i>0), **kwargs)
 			i += 1
 		if not CAREFUL:
-			time.sleep(30) # route convergence
+			time.sleep(ROUTE_CONVERGENCE_TIME) # route convergence
 
 	def advertise_to_pop(self, pop, pref, **kwargs):
 		## Advertises to all peers at a single pop
@@ -567,7 +644,8 @@ class Deployment_Measure_Wrapper():
 				PEERING_CMD, pop, self.peer_to_id[pop, peer], pref),careful=CAREFUL)
 		elif self.system == 'vultr':
 			# just do the opposite of advertise
-			self._call("sudo {} prefix withdraw -m {} {} &".format(
+			# [onnet] was backgrounded with '&' and unchecked
+			self._call("sudo {} prefix withdraw -m {} {}".format(
 				PEERING_CMD, pop, pref),careful=CAREFUL)
 
 	def announce_anycast(self, pref=None):
@@ -982,8 +1060,7 @@ class Deployment_Measure_Wrapper():
 				traceback.print_exc()
 				# there was some error measuring vpn lats
 				if retry:
-					print("Weird error measuring VPN lats. Ret was {}".format(vpn_lat_results))
-					exit(0)
+					raise RuntimeError("could not measure VPN latencies twice in a row: {}".format(vpn_lat_results))
 				return self.measure_vpn_lats(retry=True)
 		print("New VPN lats: {}".format(self.pop_vpn_lats))
 		pickle.dump(self.pop_vpn_lats, open(self.pop_vpn_lats_fn,'wb'))
@@ -1229,6 +1306,61 @@ class Deployment_Measure_Wrapper():
 
 		return responsive_dsts
 
+	def ping_adv_sets(self, pw, srcs, pops_set, clients_sets, popp_lat_fn=None):
+		"""[onnet] The pinger part of the round, unchanged in substance: one pass per site index.
+		srcs[i] is announced at pops_set[i] (list of pops); clients_sets[i] are its targets.
+		Returns [{client: [(pop, rtt_s, t_end), ...]}] per advertisement."""
+		adv_set_to_taps = {i: [self.pop_to_intf[pop] for pop in pops] for i, pops in enumerate(pops_set)}
+		max_n_pops = max(len(v) for v in adv_set_to_taps.values())
+		parsed_lats_results = [{} for _ in range(len(srcs))]
+		for pop_iter in range(max_n_pops):
+			srcs_set = []
+			taps_set = []
+			this_pops_set = []
+			clients_set = []
+			adv_set_is = []
+			for adv_set_i in range(len(srcs)):
+				try:
+					# different prefixes have different numbers of PoPs involved
+					# measurements are done per PoP, so this is a bit awkward
+					taps_set.append(adv_set_to_taps[adv_set_i][pop_iter])
+					srcs_set.append(srcs[adv_set_i])
+					this_pop = pops_set[adv_set_i][pop_iter] # one pop at a time
+					this_pops_set.append(this_pop)
+					adv_set_is.append(adv_set_i)
+					clients_set.append(sorted(clients_sets[adv_set_i]))
+				except IndexError:
+					pass
+			lats_results = pw.run(srcs_set, taps_set, clients_set,
+				remove_bad_meas=False, verb=False)
+			t_meas = int(time.time())
+			for src,pop,dsts,asi in zip(srcs_set, this_pops_set, clients_set, adv_set_is):
+				rows = []
+				for client_dst in dsts:
+					rtts = []
+					times = []
+					for meas in lats_results[src].get(client_dst, []):
+						### For this advertisement, there's only one ingress this client has a valid path to
+						if meas.get('startpop','start') != meas.get('endpop','end'): continue
+						if meas['pop'] != pop or meas['rtt'] is None:
+							continue
+						rtts.append(meas['rtt'])
+						times.append(meas['t_end'])
+					if len(rtts) > 0:
+						rtt = np.min(rtts)
+						rows.append("{},{},{},{},{},{}\n".format(src,t_meas,client_dst,
+							pop,round(rtt,4),round(rtt - self.pop_vpn_lats[pop],4)))
+						for _rtt,_time in zip(rtts,times):
+							try:
+								parsed_lats_results[asi][client_dst].append((pop,_rtt,_time))
+							except KeyError:
+								parsed_lats_results[asi][client_dst] = [(pop,_rtt,_time)]
+				if popp_lat_fn is not None:
+					with open(popp_lat_fn,'a') as f:
+						f.writelines(rows)
+			del lats_results
+		return parsed_lats_results
+
 	def conduct_measurements_to_prefix_popps_ripe(self, prefix_popps, every_client_of_interest, atlas_probes,
 		popp_lat_fn, **kwargs):
 		### Prefix_popps is a list of sets of popps, where each element in the list is the set of popps you'd like to advertise
@@ -1244,7 +1376,7 @@ class Deployment_Measure_Wrapper():
 		n_adv_rounds = int(np.ceil(len(prefix_popps) / n_prefs))
 		print("Going through {} adv rounds total".format(n_adv_rounds))
 		pw = Pinger_Wrapper(self.pops, self.pop_to_intf)
-		pw.n_rounds = 30 ### not a lot of clients, plenty of time. be sure you get a good measurement
+		pw.n_rounds = PINGER_N_ROUNDS ### not a lot of clients, plenty of time. be sure you get a good measurement
 
 		propagate_time = kwargs.get('propagate_time', 10)
 
@@ -1260,134 +1392,97 @@ class Deployment_Measure_Wrapper():
 			pref_set = []
 			popps_set = []
 			pops_set = {}
-			adv_set_to_taps = {}
-
-			
-			for i, popps in enumerate(adv_sets):
-				if not CAREFUL:
-					pref = self.get_most_viable_prefix()
-				else:
-					pref = self.available_prefixes[i]
-				pref_set.append(pref)
-				measurement_src_ip = pref_to_ip(pref)
-				srcs.append(measurement_src_ip)
-				popps_set.append(popps) # each prefix will be used to measure these corresponding popps
-				# limit per-AS RFD on the first advertisement of each set
-				self.advertise_to_popps(popps, pref, check_per_as_rfd=(i==0))
-
-				pops = list(set([popp[0] for popp in popps])) # pops corresponding to this prefix
-				pops_set[i] = pops
-				adv_set_to_taps[i] = [self.pop_to_intf[pop] for pop in pops]
-
-			for pref,adv_set in zip(pref_set, adv_sets):
-				# print(adv_set)
-				advsetstr = "--".join("-".join(list(el)) for el in adv_set)
-				# print(advsetstr)
-				with open(popp_lat_fn, 'a') as f:
-					f.write("{},{}\n".format(pref,advsetstr))
-
-			if not CAREFUL:
-				print("Waiting {}s for announcements to propagate...".format(propagate_time))
-				time.sleep(propagate_time)
-
-			### launch measurements to ripe atlas
-			# call ilgars function
-			t_s_ripe_meas = time.time()
-			these_atlas_probes = atlas_probes[adv_round_i * n_prefs:adv_round_i * n_prefs + len(adv_sets)]
-			while True:
-				meas_info = self.ilgar_prober.multiple_source_destination_measurement(these_atlas_probes, srcs)
-				if meas_info is None:
-					print("Sleeping because the measurements weren't successfully started, so we're probably out of credits.")
-					## regardless of what the error is, it's better to just stop and do nothing than continue
-					time.sleep(3600)
-				else:
-					break
-
-			all_meas_info = all_meas_info + meas_info
-
-			### measure the PoP catchment using my pinger
-			max_n_pops = max(len(v) for v in adv_set_to_taps.values())
-			parsed_lats_results = [{} for _ in range(len(srcs))]
-			if not CAREFUL:
-				self.measure_vpn_lats()
-			for pop_iter in range(max_n_pops):
-				srcs_set = []
-				taps_set = []
-				this_pops_set = []
-				clients_set = []
-				adv_set_is = []
-				for adv_set_i in range(len(adv_sets)):
-					try:
-						# different prefixes have different numbers of PoPs involved
-						# measurements are done per PoP, so this is a bit awkward
-						taps_set.append(adv_set_to_taps[adv_set_i][pop_iter])
-						srcs_set.append(srcs[adv_set_i])
-						this_pop = pops_set[adv_set_i][pop_iter] # one pop at a time
-						this_pops_set.append(this_pop)
-						adv_set_is.append(adv_set_i)
-						clients_set.append(sorted(every_client_of_interest[adv_round_i * n_prefs + adv_set_i]))
-					except IndexError:
-						# import traceback
-						# traceback.print_exc()
-						pass
-				# prixnt("PoP iter {}".format(pop_iter))
-				# print(srcs_set)
-				# print(taps_set)
-				# print(this_pops_set)
-				# print(popps_set)
-				# print("Client set lens: {}".format([len(dsts) for dsts in clients_set]))
-
-				lats_results = pw.run(srcs_set, taps_set, clients_set,
-					remove_bad_meas=False, verb=False)
-				t_meas = int(time.time())
-				for src,pop,dsts,asi in zip(srcs_set, this_pops_set, clients_set, adv_set_is):
-					with open(popp_lat_fn,'a') as f:
-						for client_dst in dsts:
-							rtts = []
-							times = []
-							for meas in lats_results[src].get(client_dst, []):
-								### For this advertisement, there's only one ingress this client has a valid path to
-								if meas.get('startpop','start') != meas.get('endpop','end'): continue
-								if meas['pop'] != pop or meas['rtt'] is None:
-									continue
-								rtts.append(meas['rtt'])
-								times.append(meas['t_end'])
-							if len(rtts) > 0:
-								rtt = np.min(rtts)
-								f.write("{},{},{},{},{},{}\n".format(src,t_meas,client_dst,
-									pop,round(rtt,4),round(rtt - self.pop_vpn_lats[pop],4)))
-								for _rtt,_time in zip(rtts,times):
-									try:
-										parsed_lats_results[asi][client_dst].append((pop,_rtt,_time))
-									except KeyError:
-										parsed_lats_results[asi][client_dst] = [(pop,_rtt,_time)]
-
-				del lats_results
-
-			all_pinger_results = all_pinger_results + parsed_lats_results
-
-			### get results from ilgars function
-			while True:
-				print("Sleeping to wait for RIPE results")
-				active_meas = self.ilgar_prober.get_active_measurements()
-				if len(active_meas) > 0:
-					# break after some time threshold
-					t_sleep_ripe_meas = np.minimum(30, 12*60 - (time.time() - t_s_ripe_meas))
-					if t_sleep_ripe_meas > 10:
-						time.sleep(t_sleep_ripe_meas)
+			# [onnet] everything this round touches is withdrawn in `finally`, whatever happens between
+			# the first announce and the end (was: an exception left every prefix of the round announced)
+			touched = {}
+			try:
+				for i, popps in enumerate(adv_sets):
+					if not CAREFUL:
+						pref = self.get_most_viable_prefix()
+						if pref in pref_set:
+							# cannot happen when announces succeed (each stamps the damping file); guard anyway
+							pref = [p for p in self.available_prefixes if p not in pref_set][0]
 					else:
-						break
+						pref = self.available_prefixes[i]
+					pref_set.append(pref)
+					measurement_src_ip = pref_to_ip(pref)
+					srcs.append(measurement_src_ip)
+					popps_set.append(popps) # each prefix will be used to measure these corresponding popps
+					pops = sorted(set([popp[0] for popp in popps])) # pops corresponding to this prefix
+					pops_set[i] = pops
+					touched[pref] = set(pops)
+					# limit per-AS RFD on the first advertisement of each set
+					self.advertise_to_popps(popps, pref, check_per_as_rfd=(i==0))
+
+				for pref,adv_set in zip(pref_set, adv_sets):
+					advsetstr = "--".join("-".join(list(el)) for el in adv_set)
+					with open(popp_lat_fn, 'a') as f:
+						f.write("{},{}\n".format(pref,advsetstr))
+
+				if not CAREFUL:
+					print("Waiting {}s for announcements to propagate...".format(propagate_time))
+					time.sleep(propagate_time)
+
+				### launch measurements to ripe atlas
+				# call ilgars function
+				t_s_ripe_meas = time.time()
+				these_atlas_probes = atlas_probes[adv_round_i * n_prefs:adv_round_i * n_prefs + len(adv_sets)]
+				if CAREFUL:
+					# [onnet] CAREFUL used to skip BGP and pinger commands but still CREATE Atlas measurements
+					meas_info = [[] for _ in srcs]
 				else:
-					# Break if RIPE Atlas says we're done
-					print("Not waiting for more RIPE Atlas results because we're done")
-					break
-			results = self.ilgar_prober.results_obtain(meas_info)
-			all_atlas_results = all_atlas_results + results
+					n_waits = 0
+					while True:
+						meas_info = self.ilgar_prober.multiple_source_destination_measurement(these_atlas_probes, srcs)
+						if meas_info is not None:
+							break
+						# [onnet] was `while True: sleep(3600)`: forever, with the prefixes announced
+						if n_waits >= ATLAS_CREATE_MAX_WAITS:
+							raise AtlasUnavailable("RIPE Atlas measurements could not be started after {} wait(s) of {} s "
+								"(out of credits, daily limit, or the API is down)".format(n_waits, ATLAS_CREATE_WAIT))
+						n_waits += 1
+						print("Sleeping because the measurements weren't successfully started, so we're probably out of credits.")
+						time.sleep(ATLAS_CREATE_WAIT)
 
+				all_meas_info = all_meas_info + meas_info
 
-			for pref, popps in zip(pref_set, popps_set):
-				for pop in set([popp[0] for popp in popps]):
-					self.withdraw_from_pop(pop, pref)
+				### measure the PoP catchment using my pinger
+				if not CAREFUL:
+					self.measure_vpn_lats()
+				parsed_lats_results = self.ping_adv_sets(pw, srcs, [pops_set[i] for i in range(len(adv_sets))],
+					[every_client_of_interest[adv_round_i * n_prefs + i] for i in range(len(adv_sets))], popp_lat_fn)
+
+				all_pinger_results = all_pinger_results + parsed_lats_results
+
+				### get results from ilgars function
+				while not CAREFUL:
+					print("Sleeping to wait for RIPE results")
+					active_meas = self.ilgar_prober.get_active_measurements()
+					if len(active_meas) > 0:
+						# break after some time threshold
+						t_sleep_ripe_meas = np.minimum(ATLAS_POLL, ATLAS_MAX_WAIT - (time.time() - t_s_ripe_meas))
+						if t_sleep_ripe_meas > 10:
+							time.sleep(t_sleep_ripe_meas)
+						else:
+							break
+					else:
+						# Break if RIPE Atlas says we're done
+						print("Not waiting for more RIPE Atlas results because we're done")
+						break
+				results = self.ilgar_prober.results_obtain(meas_info) if not CAREFUL else [[{}] for _ in srcs]
+				all_atlas_results = all_atlas_results + results
+			finally:
+				errs = []
+				for pref, pops in touched.items():
+					for pop in sorted(pops):
+						try:
+							self.withdraw_from_pop(pop, pref)
+						except Exception as e:
+							errs.append("{} at {}: {}".format(pref, pop, e))
+				if errs:
+					print("ERROR -- WITHDRAW FAILED, PREFIXES MAY STILL BE ANNOUNCED: {}".format(errs))
+					if sys.exc_info()[0] is None:
+						raise PeeringCommandError("withdraw failed: {}".format(errs))
 		return all_meas_info, all_atlas_results, all_pinger_results
 
 	def conduct_measurements_to_prefix_popps(self, prefix_popps, every_client_of_interest, 

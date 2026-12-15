@@ -68,7 +68,8 @@ def measure_latency_ips(ips, n_probe=20):
 	ret = {ip:[] for ip in ips}
 	addresses_str = " ".join(ips)
 	if addresses_str != "":
-		out_fn = 'tmp.warts'
+		os.makedirs(TMP_DIR, exist_ok=True)
+		out_fn = os.path.join(TMP_DIR, 'tmp_vpn_lats.warts')   # [onnet] was ./tmp.warts in the current directory
 		scamp_cmd = 'sudo scamper -O warts -c "ping -c {}" -p 8000 -M tak2154atcolumbiadotedu'\
 			' -l peering_interfaces -o {} -i {}'.format(n_probe, out_fn, addresses_str)
 		try:

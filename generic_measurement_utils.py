@@ -1,7 +1,6 @@
 import os, json, pickle, numpy as np, pytricia, glob, gzip, datetime, re, tqdm, copy, sys
 from ripe.atlas.cousteau import AtlasRequest
 
-sys.path.append("../")
 
 from peering_measurements.vasilis_traceroute import Traceroute
 from peering_measurements.measurement_cache import Measurement_Cache

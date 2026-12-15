@@ -6,7 +6,7 @@ import radix
 import logging
 from itertools import groupby
 from collections import defaultdict
-from helpers import *
+from peering_measurements.helpers import *   # [onnet] was a bare `helpers`: bound to whatever `helpers` came first on sys.path
 
 class Traceroute(object):
     def __init__(self, asndb_file=False, ip_to_asn=None):

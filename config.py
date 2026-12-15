@@ -1,9 +1,19 @@
 import os
-BASE_DIRECTORY = "/home/ubuntu/sparse_advertisements_code/peering_measurements"
-CACHE_DIR  = os.path.join(BASE_DIRECTORY, "cache")
-DATA_DIR = os.path.join(BASE_DIRECTORY, "data")
-TMP_DIR = os.path.join(BASE_DIRECTORY, 'tmp')
+# [onnet] Every location comes from the environment (set by sparse_advertisements_code/onnet/config.py
+# from the one live-config file); the default is this checkout, never a hardcoded /home/ubuntu path.
+BASE_DIRECTORY = os.environ.get("PEERING_MEASUREMENTS_BASE") or os.path.dirname(os.path.abspath(__file__))
+CACHE_DIR  = os.environ.get("PEERING_MEASUREMENTS_CACHE_DIR") or os.path.join(BASE_DIRECTORY, "cache")
+DATA_DIR = os.environ.get("PEERING_MEASUREMENTS_DATA_DIR") or os.path.join(BASE_DIRECTORY, "data")
+TMP_DIR = os.environ.get("PEERING_MEASUREMENTS_TMP_DIR") or os.path.join(BASE_DIRECTORY, 'tmp')
 FIG_DIR = os.path.join(BASE_DIRECTORY, 'figures')
+# the PEERING client checkout (contains the `peering` script, certs/, prefixes.txt) and the pinger binary
+PEERING_CLIENT_DIR = os.environ.get("PEERING_CLIENT_DIR") or os.path.join(BASE_DIRECTORY, "client")
+PINGER_BIN = os.environ.get("PEERING_PINGER_BIN") or os.path.join(os.path.expanduser("~"), "pinger", "target", "release", "pinger")
+
+
+def _env_int(name, default):
+	v = os.environ.get(name)
+	return int(float(v)) if v not in (None, "") else default
 
 # private IP space -- from https://github.com/zmap/zmap/blob/master/conf/blacklist.conf
 private_ips = [("0.0.0.0", 8), ("10.0.0.0", 8), ("100.64.0.0", 10), ("127.0.0.0",8), ("169.254.0.0",16),
@@ -110,10 +120,34 @@ def get_col_marker(i):
 
 
 
-CAREFUL = False
+CAREFUL = os.environ.get("PEERING_CAREFUL", "0") == "1"   # no BGP command, no pinger, no Atlas measurement
 TIME_OFFSET = 3898022400 ## time delta between pinger pipeline datetime and actual datetime (fixed)
-RFD_WAIT_TIME = 60*60 # per prefix
-RFD_WAIT_TIME_PER_AS = 45*60 # per AS
+RFD_WAIT_TIME = _env_int("PEERING_RFD_WAIT_TIME", 60*60) # per prefix
+RFD_WAIT_TIME_PER_AS = _env_int("PEERING_RFD_WAIT_TIME_PER_AS", 45*60) # per AS
+# [onnet] limits and knobs of the on-Internet round (all overridable from the live config)
+ROUTE_CONVERGENCE_TIME = _env_int("PEERING_ROUTE_CONVERGENCE_TIME", 30)   # sleep after the announces of one prefix
+MAX_COMMUNITIES = _env_int("PEERING_MAX_COMMUNITIES", 20)   # `peering prefix` usage: above 20 ALL communities are filtered
+PEERING_CMD_TIMEOUT = _env_int("PEERING_CMD_TIMEOUT", 120)  # seconds for one client command
+PINGER_RATE_PPS = _env_int("PEERING_PINGER_RATE_PPS", 1000)
+PINGER_N_ROUNDS = _env_int("PEERING_PINGER_N_ROUNDS", 30)
+ATLAS_CREATE_MAX_WAITS = _env_int("PEERING_ATLAS_CREATE_MAX_WAITS", 2)   # bounded: was an endless 1-hour retry loop
+ATLAS_CREATE_WAIT = _env_int("PEERING_ATLAS_CREATE_WAIT", 3600)
+ATLAS_MAX_WAIT = _env_int("PEERING_ATLAS_MAX_WAIT", 12*60)
+ATLAS_POLL = _env_int("PEERING_ATLAS_POLL", 30)
+# prefixes the experiment may announce; None = the 2024 list in deployment_measure_wrapper.py
+AVAILABLE_PREFIXES = [p.strip() for p in os.environ.get("PEERING_PREFIXES", "").split(",") if p.strip()] or None
+# muxes to use; None = every vtr* mux whose tunnel is up
+USE_MUXES = [p.strip() for p in os.environ.get("PEERING_MUXES", "").split(",") if p.strip()] or None
+
+
+class PeeringCommandError(RuntimeError):
+	"""A `peering` client command exited non-zero, timed out, or was refused before being run."""
+
+class PeeringPolicyError(PeeringCommandError):
+	"""We refused to run a command that the client / the acceptable-use policy would not accept."""
+
+class AtlasUnavailable(RuntimeError):
+	"""RIPE Atlas measurements could not be created after the bounded number of waits."""
 
 
 
