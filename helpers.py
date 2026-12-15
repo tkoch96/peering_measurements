@@ -64,7 +64,13 @@ def check_ping_responsive(ips):
 	return ret
 
 def measure_latency_ips(ips, n_probe=20):
-	print("Measuring latency for {}".format(ips))
+	# [onnet] this sends real probes. Only inside the dry run's empty network namespace (where
+	# scamper is the fake) or in a confirmed live run; loading a deployment must never probe by itself.
+	if os.environ.get('SCULPTOR_DRYRUN_ISOLATED') != '1' and \
+		os.environ.get('SCULPTOR_LIVE_CONFIRM') != 'I-AM-ANNOUNCING-ON-PEERING':
+		raise RuntimeError("measure_latency_ips refused: active probing of {} addresses outside the dry-run namespace "
+			"and without the live confirmation".format(len(ips)))
+	print("Measuring latency for {} addresses".format(len(ips)))
 	ret = {ip:[] for ip in ips}
 	addresses_str = " ".join(ips)
 	if addresses_str != "":
