@@ -25,9 +25,43 @@ def parse_openvpn_status(text):
 	return out
 
 
+def _birdc_lines(text):
+	"""Lines of the stdout of `echo <command> | birdc -s <sock>` without what readline adds. birdc
+	(BIRD 1.6.8) drives readline even on a pipe: it prints the prompt and an echo of the command,
+	and erases the prompt with `\\r      \\r` (no TERM / dumb) or `\\r ESC[K` (xterm, screen) right
+	BEFORE the first line of the reply, so that line never starts at the beginning of a line:
+	`bird> \\r      \\r184.164.238.0/24   unreachable [static1 18:18:16] * (200)`.
+	(captures: sparse_advertisements_code/tests_onnet/fixtures/real_client/)"""
+	return [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", row.rstrip('\r').rsplit('\r', 1)[-1]) for row in text.split('\n')]
+
+
 def parse_bgp_adv(text):
-	"""`peering bgp adv <mux>` (BIRD `show route export <mux> all`) -> [prefix, ...] being exported."""
-	return re.findall(r"^\s*(\d+\.\d+\.\d+\.\d+/\d+)\s", text, flags=re.M)
+	"""`peering bgp adv <mux>` (BIRD `show route export <mux> all`) -> [prefix, ...] being exported.
+	A mux whose BGP session is not established answers `Protocol is down` (nothing exported)."""
+	out = []
+	for row in _birdc_lines(text):
+		m = re.match(r"\s*(\d+\.\d+\.\d+\.\d+/\d+)\s", row)
+		if m:
+			out.append(m.group(1))
+	return out
+
+
+def parse_bgp_status(text):
+	"""`peering bgp status` (BIRD `show protocols`) -> {protocol name: {'proto', 'table', 'state',
+	'since', 'info', 'established'}}. Row format (nest/proto.c): "%-8s %-8s %-8s %-5s  %-10s  %s";
+	for BGP the info is "%-14s%s%s" = BGP state, error class, error (proto/bgp/bgp.c), e.g.
+	`vtrmiami BGP      rtup     up     2024-05-23  Established   ` or
+	`vtrmiami BGP      rtup     start  18:16:55    Active        Socket: Network is unreachable`.
+	`BIRD is down` (the client's answer when BIRD does not run) gives {}."""
+	out = {}
+	for row in _birdc_lines(text):
+		m = re.match(r"(\S+)\s+(\S+)\s+(\S+)\s+(up|down|start|stop|flush|feed|wait)\s+(\d{4}-\d\d-\d\d(?: \d\d:\d\d(?::\d\d)?)?|\d\d:\d\d(?::\d\d)?)\s*(.*)$", row)
+		if not m:
+			continue
+		info = m.group(6).strip()
+		out[m.group(1)] = {'proto': m.group(2), 'table': m.group(3), 'state': m.group(4), 'since': m.group(5), 'info': info,
+			'established': m.group(2) == 'BGP' and m.group(4) == 'up' and info.split(' ')[0] == 'Established'}
+	return out
 
 
 def validate_community_args(community_str, max_communities=None):
