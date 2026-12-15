@@ -130,6 +130,17 @@ MAX_COMMUNITIES = _env_int("PEERING_MAX_COMMUNITIES", 20)   # `peering prefix` u
 PEERING_CMD_TIMEOUT = _env_int("PEERING_CMD_TIMEOUT", 120)  # seconds for one client command
 PINGER_RATE_PPS = _env_int("PEERING_PINGER_RATE_PPS", 1000)
 PINGER_N_ROUNDS = _env_int("PEERING_PINGER_N_ROUNDS", 30)
+# [onnet] acceptable use of active probing (https://peering.ee.columbia.edu/aup/ "Active Probing Requirements")
+# PINGER_RATE_PPS is the rate of ONE pinger process and one runs per source prefix at the same time:
+# this caps their sum (per-process rate = min(PINGER_RATE_PPS, PINGER_MAX_TOTAL_PPS // n_prefixes)); 0 = no cap
+PINGER_MAX_TOTAL_PPS = _env_int("PEERING_PINGER_MAX_TOTAL_PPS", PINGER_RATE_PPS)
+# payload of every probe: a link to a page that describes the measurement. "" = no payload (as in 2024).
+# Needs a pinger with -p/--payload (docs/onnet/REALBIN.md); with a pinger without it the wrapper refuses to probe.
+PROBE_INFO_URL = os.environ.get("PEERING_PROBE_INFO_URL", "").strip()
+# do-not-probe list: one address or CIDR prefix per line, `#` comments; a missing file is an empty list
+PROBE_BLOCKLIST_FN = os.environ.get("PEERING_PROBE_BLOCKLIST") or os.path.join(DATA_DIR, "probe_blocklist.txt")
+# scamper's monitor name (-M, stored in the warts file only) and the payload of its pings to the muxes
+SCAMPER_MONITOR = os.environ.get("PEERING_SCAMPER_MONITOR") or "tak2154atcolumbiadotedu"
 ATLAS_CREATE_MAX_WAITS = _env_int("PEERING_ATLAS_CREATE_MAX_WAITS", 2)   # bounded: was an endless 1-hour retry loop
 ATLAS_CREATE_WAIT = _env_int("PEERING_ATLAS_CREATE_WAIT", 3600)
 ATLAS_MAX_WAIT = _env_int("PEERING_ATLAS_MAX_WAIT", 12*60)

@@ -41,7 +41,7 @@ def check_ping_responsive(ips):
 			f.write(ip + "\n")
 
 	out_fn = os.path.join(TMP_DIR, 'tmp.warts')
-	scamp_cmd = 'sudo scamper -O warts -c "ping -c 1" -p 8000 -M tak2154atcolumbiadotedu'\
+	scamp_cmd = 'sudo scamper -O warts -c "ping -c 1" -p 8000 -M {}'.format(SCAMPER_MONITOR)+\
 		' -l peering_interfaces -o {} -f {} -p 10000'.format(out_fn, target_fn)
 	try:
 		check_output(scamp_cmd, shell=True)
@@ -70,8 +70,8 @@ def measure_latency_ips(ips, n_probe=20):
 	if addresses_str != "":
 		os.makedirs(TMP_DIR, exist_ok=True)
 		out_fn = os.path.join(TMP_DIR, 'tmp_vpn_lats.warts')   # [onnet] was ./tmp.warts in the current directory
-		scamp_cmd = 'sudo scamper -O warts -c "ping -c {}" -p 8000 -M tak2154atcolumbiadotedu'\
-			' -l peering_interfaces -o {} -i {}'.format(n_probe, out_fn, addresses_str)
+		scamp_cmd = 'sudo scamper -O warts -c "ping -c {}" -p 8000 -M {}'\
+			' -l peering_interfaces -o {} -i {}'.format(n_probe, SCAMPER_MONITOR, out_fn, addresses_str)
 		try:
 			check_output(scamp_cmd, shell=True)
 			cmd = "sc_warts2json {}".format(out_fn)
@@ -297,7 +297,7 @@ def parse_ingress_latencies_mp(fn, **kwargs):
 # 		for ip_chunk in ip_chunks:
 # 			addresses_str = " ".join(ip_chunk)
 # 			if addresses_str != "":
-# 				scamp_cmd = 'sudo scamper -O warts -c "ping -c 1" -p 8000 -M tak2154atcolumbiadotedu'\
+# 				scamp_cmd = 'sudo scamper -O warts -c "ping -c 1" -p 8000 -M {}'.format(SCAMPER_MONITOR)+\
 # 					' -l peering_interfaces -o {} -i {}'.format(out_fn, addresses_str)
 # 				try:
 # 					check_output(scamp_cmd, shell=True)
