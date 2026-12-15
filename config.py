@@ -1,4 +1,20 @@
 import os
+
+
+def netguard_require(what, level='active'):
+	"""[onnet] Nothing here probes, announces or talks to BIRD unless the process is inside the dry
+	run's empty network namespace, in a confirmed live run, or (level 'operator') the operator said
+	so: sparse_advertisements_code/onnet/netguard.py. Fails closed when that module is not on the path."""
+	try:
+		from onnet import netguard as _ng
+	except ImportError as e:
+		raise RuntimeError("REFUSED: {}: peering_measurements needs sparse_advertisements_code/onnet/netguard.py "
+			"on the Python path to decide whether the network may be touched ({})".format(what, e))
+	_ng.require(what, level)
+
+
+netguard_require('importing peering_measurements', 'operator')
+
 # [onnet] Every location comes from the environment (set by sparse_advertisements_code/onnet/config.py
 # from the one live-config file); the default is this checkout, never a hardcoded /home/ubuntu path.
 BASE_DIRECTORY = os.environ.get("PEERING_MEASUREMENTS_BASE") or os.path.dirname(os.path.abspath(__file__))

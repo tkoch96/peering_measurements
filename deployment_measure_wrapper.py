@@ -455,6 +455,7 @@ class Deployment_Measure_Wrapper():
 
 	#### End route flap damping trackers
 	def _call(self, cmd, careful=False, **kwargs):
+		netguard_require('external command: {}'.format(str(cmd)[:80]), 'operator')
 		print(cmd)
 		self.check_rfd(cmd, **kwargs)
 		if not careful:
@@ -654,6 +655,7 @@ class Deployment_Measure_Wrapper():
 		return community_str
 
 	def advertise_to_peers(self, pop, peers, pref, **kwargs):
+		netguard_require('announce {} at {}'.format(pref, pop))
 		## check to make sure we're not advertising already
 		cmd_out = self._check_output("sudo {} bgp adv {}".format(PEERING_CMD, pop),careful=CAREFUL)
 		if cmd_out is not None:

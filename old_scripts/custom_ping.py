@@ -1,3 +1,7 @@
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
+from config import netguard_require   # [onnet] raw-socket probing: dry-run namespace or confirmed live run only
+netguard_require('old_scripts/custom_ping.py (raw-socket probing)')
 import socket, time, struct, select, numpy as np
 import netifaces as ni, os
 

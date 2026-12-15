@@ -177,6 +177,7 @@ class Pinger_Wrapper:
 		print("{} ERROR IN PINGER_WRAPPER --- {}".format(int(time.time()), msg))
 
 	def run(self, srcs, taps, dsts_sets, **kwargs):
+		netguard_require('pinger + tcpdump (Pinger_Wrapper.run)')
 		self.problems = []
 		## [onnet] never probe a destination on the do-not-probe list
 		blocklist = load_probe_blocklist()
