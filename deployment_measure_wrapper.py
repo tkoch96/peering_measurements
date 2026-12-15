@@ -1,3 +1,4 @@
+import signal
 import os, re, sys, socket, csv, time, json, numpy as np, pickle, geopy.distance, copy, glob, tqdm
 from peering_measurements.config import *
 from peering_measurements.helpers import *
@@ -60,6 +61,23 @@ def no_export_to(asn):
 	if int(asn) <= 65535:
 		return "-c 64600,{} ".format(asn)
 	return "-l 20473,6000,{} ".format(asn)
+
+def run_command(cmd, timeout, capture=False):
+	"""[onnet] Run a shell command in its own process group; on timeout kill the WHOLE group (a
+	timed-out `sudo peering ...` must not leave a half-finished client behind) and raise
+	subprocess.TimeoutExpired. Returns (exit status, stdout bytes or None)."""
+	p = subprocess.Popen(cmd, shell=True, start_new_session=True, stdout=subprocess.PIPE if capture else None)
+	try:
+		out, _ = p.communicate(timeout=timeout)
+	except BaseException:
+		try:
+			os.killpg(p.pid, signal.SIGKILL)
+		except OSError:
+			pass
+		p.wait()
+		raise
+	return p.returncode, out
+
 
 class Deployment_Measure_Wrapper():
 	def __init__(self, **kwargs):
@@ -409,7 +427,7 @@ class Deployment_Measure_Wrapper():
 			# [onnet] was call(cmd, shell=True) with the exit status ignored: a rejected announce was
 			# silent, the damping tracker was stamped and the round measured an unannounced prefix.
 			try:
-				rc = subprocess.run(cmd, shell=True, timeout=PEERING_CMD_TIMEOUT).returncode
+				rc, _ = run_command(cmd, PEERING_CMD_TIMEOUT)
 			except subprocess.TimeoutExpired:
 				raise PeeringCommandError("timed out after {} s: {}".format(PEERING_CMD_TIMEOUT, cmd[:300]))
 			if rc != 0:
@@ -423,11 +441,12 @@ class Deployment_Measure_Wrapper():
 		self.check_rfd(cmd, **kwargs)
 		if not careful:
 			try:
-				return subprocess.run(cmd, shell=True, timeout=PEERING_CMD_TIMEOUT, check=True, stdout=subprocess.PIPE).stdout
+				rc, out = run_command(cmd, PEERING_CMD_TIMEOUT, capture=True)
 			except subprocess.TimeoutExpired:
 				raise PeeringCommandError("timed out after {} s: {}".format(PEERING_CMD_TIMEOUT, cmd[:300]))
-			except subprocess.CalledProcessError as e:
-				raise PeeringCommandError("exit status {}: {}".format(e.returncode, cmd[:300]))
+			if rc != 0:
+				raise PeeringCommandError("exit status {}: {}".format(rc, cmd[:300]))
+			return out
 
 	def announced_prefixes(self, pops=None):
 		"""{prefix: [pop, ...]} of OUR prefixes the client reports as exported (peering bgp adv)."""
