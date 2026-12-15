@@ -64,6 +64,7 @@ class AS_Utils_Wrapper:
 				if self.routeviews_pref_to_asn.get(pref_24) is not None: continue
 				dont_know.append(pref_24)
 		if dont_know == []: return
+		print(len(dont_know))
 		ret = lookup_asn(dont_know)
 		for k,v in ret.items():
 			self.ip_to_asn[k] = v
@@ -72,7 +73,7 @@ class AS_Utils_Wrapper:
 	def save_ip_to_asn(self):
 		"""IP to ASN mapping is saved in a Python pickle file."""
 		print("Saving IP to ASN don't exit.")
-		ip2asn_fn = os.path.join(CACHE_DIR, self.asn_cache_file)
+		ip2asn_fn = os.path.join('/home/ubuntu/peering_measurements/cache', self.asn_cache_file)
 		with open(ip2asn_fn, 'w') as f:
 			f.write("ip\tasn\n")
 			for ip,asn in self.ip_to_asn.items():
@@ -121,7 +122,7 @@ class AS_Utils_Wrapper:
 	def check_load_ip_to_asn(self):
 		"""Loads IP to ASN mapping if we haven't already."""
 		if self.ip_to_asn != {}: return
-		ip2asn_fn = os.path.join(CACHE_DIR, self.asn_cache_file)
+		ip2asn_fn = os.path.join('/home/ubuntu/peering_measurements/cache', self.asn_cache_file)
 		self.ip_to_asn = {}
 		for ipaddr in ['80.249.212.38','2001:7f8:1::a502:473:1','206.72.211.9','2001:504:13::211:9','206.72.211.53','2001:504:13::211:53','218.100.9.159','2001:de8:c:2:0:2:473:1','206.71.12.56','2001:504:40:12::1:56','206.53.202.75','2001:504:61::4ff9:0:1','185.1.170.166','2001:7f8:9e::4ff9:0:1','80.81.196.21','2001:7f8::4ff9:0:1','185.1.210.159','2001:7f8:3d::4ff9:0:1','185.1.192.56','2001:7f8:a0::4ff9:0:1','103.27.171.242','2401:7500:fff6::112','185.1.208.165','2001:7f8:44::4ff9:0:1','206.82.104.55','2001:504:36::4ff9:0:1','206.197.210.63','2606:7c80:3375:50::63','202.77.90.44','2001:df0:680:6::2c','202.77.88.33','2001:df0:680:5::21','178.216.41.200','2001:7f8:5b::452','89.46.145.95','2001:678:3ac::348','208.115.137.46','2001:504:0:4:0:2:473:1','201.149.98.5','2001:504:0:11:0:2:473:1','27.111.229.119','2001:de8:4::2:473:1','185.1.107.52','2001:7f8:c1::2:473:1','203.190.230.144','2001:de8:5::2:473:1','195.182.219.135','2001:7f8:42::2:473:2','185.1.240.204','2001:7f8:12a::204','193.149.1.186','2001:7f8:f::186','38.10.0.39','2001:df2:1900:7::39','103.77.108.58','2001:df2:1900:2::58','206.41.108.73','2001:504:40:108::1:73','37.49.237.90','2001:7f8:54::1:90','187.16.214.112','2001:12f8::214:112','187.16.214.111','2001:12f8::214:111','196.60.97.11','2001:43f8:1f0::1:11','210.171.225.160','2001:de8:8::2:473:1','210.173.184.144','2001:7fa:7:2:0:2:473:1','210.173.177.85','2001:7fa:7:1:0:2:473:1','192.145.251.66','2001:7fa:8::1f','195.66.226.176','2001:7f8:4::4ff9:1','195.66.244.105','2001:7f8:4:2::4ff9:1','103.26.71.96','2001:dea:0:30::60','103.26.68.93','2001:dea:0:10::5d','196.60.10.191','2001:43f8:6d0::10:191','194.68.128.86','2001:7f8:d:fe::86','195.69.119.86','2001:7f8:d:fb::86','194.68.123.86','2001:7f8:d:ff::86','195.245.240.86','2001:7f8:d:fc::86','218.100.53.14','2001:7fa:11:4:0:4ff9:0:1','198.32.160.157','2001:504:1::a502:473:1','149.112.50.46','2001:504:125:e1::46','45.68.16.50','2801:14:9000::2:473:1','103.16.102.146','2001:de8:12:100::146','206.81.81.66','2001:504:16::4ff9','206.108.35.117','2001:504:1a::35:117','218.100.78.69','2001:7fa:11:1:0:4ff9:0:1']:
 			if ":" in ipaddr: continue
@@ -166,7 +167,7 @@ class AS_Utils_Wrapper:
 
 	def check_load_as_rel(self):
 		"""Loads AS relationships if we haven't already. Downloaded from here: 
-		https://homes.cs.washington.edu/~yuchenj/problink-as-relationships/
+		https://homes.cs.washington.edu//home/ubuntuyuchenj/problink-as-relationships/
 		"""
 		self.check_load_siblings()
 		if self.as_rel == {}:
@@ -220,7 +221,7 @@ class AS_Utils_Wrapper:
 	def update_cc_cache(self):
 		"""Updates customer cone cache with ASNs for which we don't already have the CC calculated."""
 		self.check_load_as_rel()
-		cc_cache_fn = os.path.join(CACHE_DIR, "customer_cone_cache.pkl")
+		cc_cache_fn = os.path.join('/home/ubuntu/peering_measurements/cache', "customer_cone_cache.pkl")
 		if not os.path.exists(cc_cache_fn):
 			self.cc_cache = {}
 		else:
@@ -265,7 +266,7 @@ class AS_Utils_Wrapper:
 		try:
 			self.valid_bgp_paths
 		except AttributeError:
-			self.bgp_paths_cache_fn = os.path.join(CACHE_DIR, "ping_campaign_valid_bgp_paths.csv")
+			self.bgp_paths_cache_fn = os.path.join('/home/ubuntu/peering_measurements/cache', "ping_campaign_valid_bgp_paths.csv")
 			if os.path.exists(self.bgp_paths_cache_fn):
 				self.valid_bgp_paths = load_bgp_paths_ping_campaign(self.bgp_paths_cache_fn, **kwargs)
 			else:
@@ -382,7 +383,7 @@ class Atlas_Wrapper(AS_Utils_Wrapper):
 		self.check_load_ip_to_asn()
 		if self.all_active_probes != []:
 			return
-		probe_pkl_fns = glob.glob(os.path.join(CACHE_DIR, 'active_probes', "active_probes_*.pkl"))
+		probe_pkl_fns = glob.glob(os.path.join('/home/ubuntu/peering_measurements/cache', 'active_probes', "active_probes_*.pkl"))
 		update_active_probes = True
 		today = datetime.datetime.today()
 		today = (today.year,today.month,today.day)
@@ -431,7 +432,7 @@ class Atlas_Wrapper(AS_Utils_Wrapper):
 			if probe_pkl_fn != []:
 				# delete the old set of active probes
 				call("del {}".format(probe_pkl_fn), shell=True)
-			probe_pkl_fn = os.path.join(CACHE_DIR, 'active_probes', "active_probes_{}_{}_{}.pkl".format(
+			probe_pkl_fn = os.path.join('/home/ubuntu/peering_measurements/cache', 'active_probes', "active_probes_{}_{}_{}.pkl".format(
 				today[0], today[1], today[2]))
 
 			# there may be probes that used to be active (from which we've executed measurements)
