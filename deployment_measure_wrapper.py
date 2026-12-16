@@ -499,11 +499,13 @@ class Deployment_Measure_Wrapper():
 			# [onnet] shortest encoding that reaches exactly these peers within the testbed's limits
 			from onnet import communities as _cm
 			if getattr(self, '_community_realiser', None) is None:
+				# care set: the deployment's ingresses, registered by SCULPTOR's realiser in this process
+				# (refuses with ValueError under intent 'care' if nothing registered them)
 				self._community_realiser = _cm.Realiser(os.path.join(DATA_DIR, 'vultr_peers_inferred.csv'), MAX_COMMUNITIES,
-					LARGE_COMMUNITIES_ALLOWED, COMMUNITY_ENCODING)
+					LARGE_COMMUNITIES_ALLOWED, COMMUNITY_ENCODING, intent=COMMUNITY_INTENT, ixp=IXP_MODE)
 			cs = self._community_realiser.site(pop).community_str([str(p) for p in peers])
 			if cs is None:
-				raise PeeringPolicyError("no community encoding reaches exactly these {} peers at {} within {} communities{}".format(
+				raise PeeringPolicyError("no community encoding carries out the intent ({} peers at {}) within {} communities{}".format(
 					len(peers), pop, MAX_COMMUNITIES, "" if LARGE_COMMUNITIES_ALLOWED else " (large communities not allowed)"))
 			return cs
 		community_str = ""

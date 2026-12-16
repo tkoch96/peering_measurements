@@ -145,6 +145,9 @@ ROUTE_CONVERGENCE_TIME = _env_int("PEERING_ROUTE_CONVERGENCE_TIME", 30)   # slee
 LARGE_COMMUNITIES_ALLOWED = os.environ.get("PEERING_LARGE_COMMUNITIES_ALLOWED", "0") == "1"
 # how `peers at a site` become communities: 'auto' = shortest exact encoding (sparse_advertisements_code/onnet/communities.py), '2024' = the builder below as the 2024 runs used it
 COMMUNITY_ENCODING = os.environ.get("PEERING_COMMUNITY_ENCODING", "2024")
+# which sessions must match the intent: 'care' = only the deployment's ingresses (registered by SCULPTOR), 'exact' = every session at the site
+COMMUNITY_INTENT = os.environ.get("PEERING_COMMUNITY_INTENT", "care")
+IXP_MODE = os.environ.get("PEERING_IXP_MODE", "use")   # 'avoid': never announce to IXP peers
 MAX_COMMUNITIES = _env_int("PEERING_MAX_COMMUNITIES", 20)   # `peering prefix` usage: above 20 ALL communities are filtered
 PEERING_CMD_TIMEOUT = _env_int("PEERING_CMD_TIMEOUT", 120)  # seconds for one client command
 PINGER_RATE_PPS = _env_int("PEERING_PINGER_RATE_PPS", 1000)
