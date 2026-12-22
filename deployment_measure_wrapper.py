@@ -502,7 +502,7 @@ class Deployment_Measure_Wrapper():
 				# care set: the deployment's ingresses, registered by SCULPTOR's realiser in this process
 				# (refuses with ValueError under intent 'care' if nothing registered them)
 				self._community_realiser = _cm.Realiser(os.path.join(DATA_DIR, 'vultr_peers_inferred.csv'), MAX_COMMUNITIES,
-					LARGE_COMMUNITIES_ALLOWED, COMMUNITY_ENCODING, intent=COMMUNITY_INTENT, ixp=IXP_MODE)
+					LARGE_COMMUNITIES_ALLOWED, COMMUNITY_ENCODING, intent=COMMUNITY_INTENT, ixp=IXP_MODE, policy=COMMUNITY_POLICY)
 			cs = self._community_realiser.site(pop).community_str([str(p) for p in peers])
 			if cs is None:
 				raise PeeringPolicyError("no community encoding carries out the intent ({} peers at {}) within {} communities{}".format(
