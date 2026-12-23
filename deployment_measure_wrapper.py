@@ -323,6 +323,11 @@ class Deployment_Measure_Wrapper():
 			'vtrhonolulu': '208.83.237.194',
 
 		}}[self.system]
+		# [onnet] the New York mux is now PEERING's vtrnewjersey; a deployment that uses the new name
+		# (the 2026 APNIC campaign) needs the VPN address under it too. Same Vultr host assumed;
+		# the preflight row "muxes reachable" checks that the address answers.
+		if 'vtrnewyork' in self.vpn_ips:
+			self.vpn_ips.setdefault('vtrnewjersey', self.vpn_ips['vtrnewyork'])
 		self.pops_list = list(self.vpn_ips)
 
 		self.include_pops = kwargs.get('include_pops', self.pops)
@@ -1125,8 +1130,11 @@ class Deployment_Measure_Wrapper():
 
 	def measure_vpn_lats(self, retry=False):
 		## Remeasure VPN lats
-		vpn_lat_results = measure_latency_ips([self.vpn_ips[pop] for pop in self.pops_list])
-		for pop,dst in zip(self.pops_list, vpn_lat_results):
+		vpn_lat_results = measure_latency_ips(sorted(set(self.vpn_ips[pop] for pop in self.pops_list)))
+		# [onnet] look each PoP's address up (the old zip over the result dict misaligned PoPs as soon
+		# as two of them shared an address, e.g. vtrnewyork / vtrnewjersey)
+		for pop in self.pops_list:
+			dst = self.vpn_ips[pop]
 			try:
 				self.pop_vpn_lats[pop] = np.min(vpn_lat_results[dst])
 			except ValueError:
