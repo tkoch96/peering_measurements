@@ -12,6 +12,12 @@ asn_to_clients_fn = os.path.join(CACHE_DIR, 'asn_to_probable_clients.csv')
 
 PEERING_CMD = os.path.join(PEERING_CLIENT_DIR, "peering")
 
+try:
+	# [onnet] PEERING renamed vtrnewyork -> vtrnewjersey; deployments keep the Vultr name, the client gets its own
+	from onnet.muxnames import mux_of, site_of
+except ImportError:
+	mux_of = site_of = lambda x: x
+
 
 def parse_openvpn_status(text):
 	"""`peering openvpn status` -> {mux: (tap device, True if the tunnel is up)}. A line is
@@ -129,19 +135,19 @@ class Deployment_Measure_Wrapper():
 			self.pops = []
 			# [onnet] a mux whose tunnel is down is NOT a site (was: every vtr* line, up or down)
 			mux_status = parse_openvpn_status("\n".join(all_muxes_str))
-			self.down_pops = sorted(m for m, (dev, up) in mux_status.items() if 'vtr' in m and not up)
+			self.down_pops = sorted(site_of(m) for m, (dev, up) in mux_status.items() if 'vtr' in m and not up)
 			for mux, (dev, up) in mux_status.items():
 				if 'vtr' not in mux or not up: continue
-				if USE_MUXES is not None and mux not in USE_MUXES: continue
-				self.pops.append(mux)
+				if USE_MUXES is not None and mux not in USE_MUXES and site_of(mux) not in USE_MUXES: continue
+				self.pops.append(site_of(mux))
 			if len(self.down_pops) > 0:
 				print("NOTE -- tunnels down, not used as sites: {}".format(self.down_pops))
 		self.pops = sorted(self.pops)
 		self.pop_to_intf = {}
 
 		for pop in self.pops:
-			self.pop_to_intf[pop] = mux_status[pop][0] if self.system == "vultr" else \
-				"tap" + re.search("tap(\d+)", [m for m in all_muxes_str if pop in m][0]).group(1)
+			self.pop_to_intf[pop] = mux_status[mux_of(pop)][0] if self.system == "vultr" else \
+				"tap" + re.search("tap(\d+)", [m for m in all_muxes_str if m.split()[:1] == [mux_of(pop)]][0]).group(1)
 		for _d in (CACHE_DIR, TMP_DIR):
 			os.makedirs(_d, exist_ok=True)
 
@@ -487,7 +493,7 @@ class Deployment_Measure_Wrapper():
 		"""{prefix: [pop, ...]} of OUR prefixes the client reports as exported (peering bgp adv)."""
 		out = {}
 		for pop in (self.pops if pops is None else pops):
-			txt = self._check_output("sudo {} bgp adv {}".format(PEERING_CMD, pop)).decode()
+			txt = self._check_output("sudo {} bgp adv {}".format(PEERING_CMD, mux_of(pop))).decode()
 			for pref in parse_bgp_adv(txt):
 				out.setdefault(pref, []).append(pop)
 		return out
@@ -659,7 +665,7 @@ class Deployment_Measure_Wrapper():
 	def advertise_to_peers(self, pop, peers, pref, **kwargs):
 		netguard_require('announce {} at {}'.format(pref, pop))
 		## check to make sure we're not advertising already
-		cmd_out = self._check_output("sudo {} bgp adv {}".format(PEERING_CMD, pop),careful=CAREFUL)
+		cmd_out = self._check_output("sudo {} bgp adv {}".format(PEERING_CMD, mux_of(pop)),careful=CAREFUL)
 		if cmd_out is not None:
 			if pref in cmd_out.decode():
 				print("WARNING ---- ALREADY ADVERTISING {} TO {}".format(pref, pop))
@@ -669,14 +675,14 @@ class Deployment_Measure_Wrapper():
 		if self.system == 'peering':
 			# advertise only to this peer
 			self._call("sudo {} prefix announce -m {} -c 47065,{} {}".format( ### NEED TO UPDATE
-				PEERING_CMD, pop, self.peer_to_id[pop, peer], pref),careful=CAREFUL, **kwargs)
+				PEERING_CMD, mux_of(pop), self.peer_to_id[pop, peer], pref),careful=CAREFUL, **kwargs)
 		elif self.system == 'vultr':
 			#https://github.com/vultr/vultr-docs/tree/main/faq/as20473-bgp-customer-guide#readme
 			community_str = self.get_communtiy_str_vultr_adv_to_peers(pop, peers)
 			n_communities = validate_community_args(community_str)   # [onnet] refuse what the client would reject
 			self.max_n_communities = np.maximum(n_communities, self.max_n_communities)
 			self._call("sudo {} prefix announce -m {} {} {}".format(
-				PEERING_CMD, pop, community_str, pref), careful=CAREFUL, **kwargs)
+				PEERING_CMD, mux_of(pop), community_str, pref), careful=CAREFUL, **kwargs)
 			pass
 
 	def advertise_to_popps(self, popps, pref, **kwargs):
@@ -697,36 +703,36 @@ class Deployment_Measure_Wrapper():
 	def advertise_to_pop(self, pop, pref, **kwargs):
 		## Advertises to all peers at a single pop
 		self._call("sudo {} prefix announce -m {} {}".format(
-				PEERING_CMD, pop, pref),careful=CAREFUL,**kwargs)
+				PEERING_CMD, mux_of(pop), pref),careful=CAREFUL,**kwargs)
 
 	def advertise_to_pops(self, pops, pref, **kwargs):
 		for i,pop in enumerate(pops):
 			## Advertises to all peers at a single pop
 			self._call("sudo {} prefix announce -m {} {}".format(
-					PEERING_CMD, pop, pref),careful=CAREFUL,**kwargs,override_rfd=(i>0)) 
+					PEERING_CMD, mux_of(pop), pref),careful=CAREFUL,**kwargs,override_rfd=(i>0)) 
 
 	def withdraw_from_pop(self, pop, pref):
 		if self.system == 'peering':
 			# advertise only to this peer
 			self._call("sudo {} prefix withdraw -m {} -c 47065,{} {}".format(
-				PEERING_CMD, pop, self.peer_to_id[pop, peer], pref),careful=CAREFUL)
+				PEERING_CMD, mux_of(pop), self.peer_to_id[pop, peer], pref),careful=CAREFUL)
 		elif self.system == 'vultr':
 			# just do the opposite of advertise
 			# [onnet] was backgrounded with '&' and unchecked
 			self._call("sudo {} prefix withdraw -m {} {}".format(
-				PEERING_CMD, pop, pref),careful=CAREFUL)
+				PEERING_CMD, mux_of(pop), pref),careful=CAREFUL)
 
 	def announce_anycast(self, pref=None):
 		if pref is None:
 			pref = self.get_most_viable_prefix()
 		for i, pop in enumerate(self.pops):
 			self._call("sudo {} prefix announce -m {} {}".format(
-				PEERING_CMD, pop, pref),careful=CAREFUL,override_rfd=(i>0)) 
+				PEERING_CMD, mux_of(pop), pref),careful=CAREFUL,override_rfd=(i>0)) 
 		return pref
 	def withdraw_anycast(self, pref):
 		for pop in self.pops:
 			self._call("sudo {} prefix withdraw -m {} {}".format(
-				PEERING_CMD, pop, pref),careful=CAREFUL)
+				PEERING_CMD, mux_of(pop), pref),careful=CAREFUL)
 
 	def get_condensed_targets(self, ips):
 		"""Takes list of IP addresses, returns one IP address per UG. If we can't map an IP address
